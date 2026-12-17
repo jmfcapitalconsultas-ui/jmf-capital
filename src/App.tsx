@@ -97,6 +97,8 @@ function App(){
  const [payMethod,setPayMethod]=useState('BIM');
  const [installmentAlerts,setInstallmentAlerts]=useState<any[]>([]);
  const [loadingAlerts,setLoadingAlerts]=useState(false);
+ const [dashboardStats,setDashboardStats]=useState({clients:0,activeLoans:0});
+ const [loadingDashboard,setLoadingDashboard]=useState(false);
 
  useEffect(()=>{
   if(!supabase)return;
@@ -128,6 +130,24 @@ function App(){
  }
 
  useEffect(()=>{load()},[mod,session]);
+
+ useEffect(()=>{
+  async function loadDashboard(){
+   if(!supabase||!session){setDashboardStats({clients:0,activeLoans:0});return;}
+   setLoadingDashboard(true);
+   const [clientsResult,loansResult]=await Promise.all([
+    supabase.from('clients').select('id',{count:'exact',head:true}),
+    supabase.from('loans').select('id',{count:'exact',head:true}).gt('balance_due',0)
+   ]);
+   if(clientsResult.error||loansResult.error){
+    setNotice('No se pudieron actualizar los indicadores: '+(clientsResult.error?.message||loansResult.error?.message));
+   }else{
+    setDashboardStats({clients:clientsResult.count||0,activeLoans:loansResult.count||0});
+   }
+   setLoadingDashboard(false);
+  }
+  loadDashboard();
+ },[session,mod]);
 
  useEffect(()=>{
   async function loadAlerts(){
@@ -273,24 +293,6 @@ function App(){
   load();
  }
 
- async function deleteClientWithHistory(client:any){
-  if(!supabase||!isAdmin||busy)return;
-  const confirmed=window.confirm(
-   `¿Eliminar definitivamente a ${client.full_name}?\\n\\nTambién se eliminarán sus préstamos, cuotas y pagos/comprobantes asociados. Esta acción es permanente y no se puede deshacer.\\n\\nLos demás clientes y sus registros no serán afectados.`
-  );
-  if(!confirmed)return;
-  setBusy(true);
-  setNotice('');
-  const {error}=await supabase.rpc('delete_client_with_history',{p_client_id:client.id});
-  setBusy(false);
-  if(error){
-   setNotice('No se pudo eliminar el cliente: '+error.message);
-   return;
-  }
-  setNotice(`Cliente ${client.full_name} y su historial eliminado correctamente.`);
-  await load();
- }
-
  if(!supabase)return <div className="setup">Falta configurar Supabase en el archivo .env.</div>;
 
  if(!session)return (
@@ -364,17 +366,21 @@ function App(){
        <Wallet size={58}/>
       </section>
       <div className="cards">
-       {[
-        {t:'Clientes registrados',v:'—',s:'Consulta el módulo Clientes'},
-        {t:'Préstamos activos',v:'—',s:'Consulta el módulo Préstamos'},
-        {t:'Saldo de caja',v:'—',s:'Registra movimientos en Caja y capital'}
-       ].map(c=>(
-        <article>
-         <span>{c.t}</span>
-         <strong>{c.v}</strong>
-         <small>{c.s}</small>
-        </article>
-       ))}
+       <article>
+        <span>Clientes registrados</span>
+        <strong>{loadingDashboard?'...':dashboardStats.clients}</strong>
+        <small>Clientes guardados en Supabase</small>
+       </article>
+       <article>
+        <span>Préstamos activos</span>
+        <strong>{loadingDashboard?'...':dashboardStats.activeLoans}</strong>
+        <small>Préstamos con saldo pendiente</small>
+       </article>
+       <article>
+        <span>Saldo de caja</span>
+        <strong>Por conciliar</strong>
+        <small>Se mostrará cuando validemos los movimientos y saldos iniciales</small>
+       </article>
       </div>
       <section className="panel">
        <div className="toolbar"><div><h3>Alertas de cuotas</h3><span>Vencidas y próximas a vencer (7 días)</span></div><button className="secondary" onClick={()=>setMod('Préstamos')}>Ver préstamos</button></div>
@@ -506,10 +512,7 @@ function App(){
            {(fields[menu.table!]||[]).map(f=><td key={f.key}>{r[f.key]??'—'}</td>)}
            {mod==='Clientes'&&<td><span style={{display:'inline-block',padding:'5px 10px',borderRadius:20,background:r.status==='closed'?'#f1f2f3':'#e8f5ee',color:r.status==='closed'?'#667085':'#08744f',fontSize:12,fontWeight:700}}>{r.status==='closed'?'Inactivo':r.status==='cancelled'?'Cancelado':'Activo'}</span></td>}
            <td>{mod==='Clientes'?(
-             isAdmin&&<div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-              <button className="secondary" disabled={busy} onClick={()=>changeClientStatus(r)}>{r.status==='closed'?'Reactivar':'Desactivar'}</button>
-              <button className="delete" title="Eliminar cliente y todo su historial" disabled={busy} onClick={()=>deleteClientWithHistory(r)}><Trash2 size={15}/></button>
-             </div>
+             isAdmin&&<button className="secondary" disabled={busy} onClick={()=>changeClientStatus(r)}>{r.status==='closed'?'Reactivar':'Desactivar'}</button>
             ):(
              isAdmin&&<button className="delete" onClick={()=>setNotice('La eliminación directa está deshabilitada para proteger el historial financiero.')}><Trash2 size={15}/></button>
             )}</td>
